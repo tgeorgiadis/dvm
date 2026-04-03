@@ -1,0 +1,57 @@
+{
+  "name": "dvm",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 3000",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "convex:dev": "bunx convex dev",
+    "codegen": "bunx better-convex codegen && node scripts/patch-generated-server-import.mjs",
+    "extract-d24-components": ".venv-pdf/bin/python scripts/extract_d24_section9_components.py",
+    "extract-pdf-page-image": ".venv-pdf/bin/python scripts/extract_pdf_page_image.py",
+    "extract-pa-diagram-hotspots": ".venv-pdf/bin/python scripts/extract_pa_board_diagram_hotspots.py",
+    "extract-pa-board-diagram-assets": ".venv-pdf/bin/python scripts/extract_pa_board_diagram_hotspots.py"
+  },
+  "dependencies": {
+    "@convex-dev/better-auth": "^0.11.3",
+    "@tailwindcss/vite": "^4.1.18",
+    "@tanstack/react-devtools": "latest",
+    "@tanstack/react-query": "^5.95.2",
+    "@tanstack/react-router": "latest",
+    "@tanstack/react-router-devtools": "latest",
+    "@tanstack/react-router-ssr-query": "latest",
+    "@tanstack/react-start": "latest",
+    "@tanstack/router-plugin": "^1.132.0",
+    "better-auth": "1.5.3",
+    "better-convex": "^0.11.0",
+    "convex": "^1.34.1",
+    "hono": "^4.12.9",
+    "lucide-react": "^0.545.0",
+    "nitro": "npm:nitro-nightly@latest",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "superjson": "^2.2.6",
+    "tailwindcss": "^4.1.18",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/typography": "^0.5.16",
+    "@tanstack/devtools-vite": "latest",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.4",
+    "jsdom": "^28.1.0",
+    "typescript": "^5.7.2",
+    "vite": "^7.3.1",
+    "vite-tsconfig-paths": "^5.1.4",
+    "vitest": "^3.0.5"
+  }
+}
