@@ -105,6 +105,12 @@ function ComponentDetail() {
             placementId={componentId}
             esrLimitMicroohms={c.esrLimitMicroohms}
             sessionId={sessionId}
+            catalogPart={{
+              esrLimitMicroohms: c.esrLimitMicroohms,
+              capacitancePicofarads: c.capacitancePicofarads,
+              voltageRating: c.voltageRating,
+              nominalDisplay: c.nominalDisplay,
+            }}
           />
         ) : null}
       </div>

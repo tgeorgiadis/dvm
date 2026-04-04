@@ -3,22 +3,52 @@
  * Used by `myLatestMeasurementByComponent` so clients only render state.
  */
 
+import { resolveEsrLimitsForPart } from './esr70Lookup'
+
 export type MeasureIndicatorKind = 'ok' | 'warn' | 'replace'
 
 export type MeasureIndicatorMeta = {
   kind: MeasureIndicatorKind
   title: string
+  /** Longer copy for table subtext (e.g. ESR70 recommendation). */
+  referenceLine?: string
 }
 
 export function picofaradsFromStoredValue(value: unknown): number | null {
-  if (!value || typeof value !== 'object' || value === null || !('picofarads' in value)) return null
-  const pf = Number((value as { picofarads: number }).picofarads)
+  if (value == null) return null
+  let obj: unknown = value
+  if (typeof value === 'string') {
+    try {
+      obj = JSON.parse(value) as unknown
+    } catch {
+      return null
+    }
+  }
+  if (typeof obj !== 'object' || obj === null) return null
+  const rec = obj as Record<string, unknown>
+  if (!Object.prototype.hasOwnProperty.call(rec, 'picofarads')) return null
+  const raw = rec.picofarads
+  if (raw == null) return null
+  const pf = typeof raw === 'bigint' ? Number(raw) : Number(raw)
   return Number.isFinite(pf) ? pf : null
 }
 
 export function microOhmsFromStoredValue(value: unknown): number | null {
-  if (!value || typeof value !== 'object' || value === null || !('microOhms' in value)) return null
-  const u = Number((value as { microOhms: number }).microOhms)
+  if (value == null) return null
+  let obj: unknown = value
+  if (typeof value === 'string') {
+    try {
+      obj = JSON.parse(value) as unknown
+    } catch {
+      return null
+    }
+  }
+  if (typeof obj !== 'object' || obj === null) return null
+  const rec = obj as Record<string, unknown>
+  if (!Object.prototype.hasOwnProperty.call(rec, 'microOhms')) return null
+  const raw = rec.microOhms
+  if (raw == null) return null
+  const u = typeof raw === 'bigint' ? Number(raw) : Number(raw)
   return Number.isFinite(u) ? u : null
 }
 
@@ -80,27 +110,56 @@ function formatPf(pf: number): string {
   return `${Math.round(pf)} pF`
 }
 
-/** ESR: replace above limit; warn within top 5% of limit; ok otherwise. */
-export function esrIndicatorMeta(
-  esrLimitMicroohms: number | null | undefined,
-  measuredMicroohms: number,
-): MeasureIndicatorMeta | null {
-  if (esrLimitMicroohms == null || esrLimitMicroohms <= 0) return null
-  if (!Number.isFinite(measuredMicroohms)) return null
-  if (measuredMicroohms > esrLimitMicroohms) {
+function formatOhmFromMicroohms(u: number): string {
+  const o = u / 1_000_000
+  if (!Number.isFinite(o)) return '—'
+  const s = o >= 10 ? o.toFixed(2) : o >= 1 ? o.toFixed(3) : o.toFixed(4)
+  return `${parseFloat(s)} Ω`
+}
+
+/** ESR: replace above effective limit (ESR70 chart and/or catalog); warn near limit; ok otherwise. */
+export function esrIndicatorMeta(args: {
+  esrLimitMicroohms: number | null | undefined
+  capacitancePicofarads: number | null | undefined
+  voltageRating: string | null | undefined
+  nominalDisplay?: string | null | undefined
+  measuredMicroohms: number
+}): MeasureIndicatorMeta | null {
+  if (!Number.isFinite(args.measuredMicroohms)) return null
+
+  const resolved = resolveEsrLimitsForPart({
+    capacitancePicofarads: args.capacitancePicofarads,
+    voltageRating: args.voltageRating,
+    esrLimitMicroohms: args.esrLimitMicroohms,
+    nominalDisplay: args.nominalDisplay,
+  })
+  const limit = resolved.effectiveLimitMicroohms
+  if (limit == null || limit <= 0) return null
+
+  const referenceLine = resolved.referenceLine ?? undefined
+  const hasChart = resolved.chartMaxMicroohms != null
+
+  const limitHint = hasChart
+    ? `ESR70 / catalog ref. ≤ ${formatOhmFromMicroohms(limit)}`
+    : `Catalog ref. ≤ ${formatOhmFromMicroohms(limit)}`
+
+  if (args.measuredMicroohms > limit) {
     return {
       kind: 'replace',
-      title: 'ESR above catalog limit — consider replacement.',
+      title: `ESR above ${limitHint} — consider replacement.`,
+      referenceLine,
     }
   }
-  if (measuredMicroohms > esrLimitMicroohms * 0.95) {
+  if (args.measuredMicroohms > limit * 0.95) {
     return {
       kind: 'warn',
-      title: 'ESR within 5% of catalog limit — marginal.',
+      title: `ESR within 5% of ${limitHint} — marginal.`,
+      referenceLine,
     }
   }
   return {
     kind: 'ok',
-    title: 'ESR at or below limit (heuristic).',
+    title: `ESR at or below ${limitHint} (lower is better).`,
+    referenceLine,
   }
 }

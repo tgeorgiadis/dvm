@@ -192,22 +192,39 @@ def refine_component_kind(section: str, desc: str) -> str:
 
 
 def parse_cap_fields(desc: str) -> tuple[int | None, int | None, str | None]:
-    """Returns (capacitancePicofarads, tolerancePercentMillis, voltageRating)"""
+    """Returns (capacitancePicofarads, tolerancePercentMillis, voltageRating).
+
+    Normalizes odd PDF spacing / unicode so µF and V land in structured fields on every capacitor row.
+    """
     t = desc.replace("µ", "u").replace("μ", "u")
+    for ch in ("\u00a0", "\xa0", "\u2009", "\u202f"):
+        t = t.replace(ch, " ")
+    t = re.sub(r"\s+", " ", t).strip()
+
     cap_pf: int | None = None
     m = UF_RE.search(t)
     if m:
         val = float(m.group(1))
         cap_pf = int(round(val * 1_000_000))
     else:
-        m = NF_RE.search(t)
-        if m:
-            val = float(m.group(1))
-            cap_pf = int(round(val * 1_000))
+        # Lenient: "220uF", "220 u F" (rare PDF breaks), "100µ F" (space between µ and F already in UF_RE)
+        m2 = re.search(
+            r"(\d+(?:\.\d+)?)\s*u\s*F\b",
+            t,
+            re.IGNORECASE,
+        )
+        if m2:
+            val = float(m2.group(1))
+            cap_pf = int(round(val * 1_000_000))
         else:
-            m = PF_RE.search(t)
+            m = NF_RE.search(t)
             if m:
-                cap_pf = int(round(float(m.group(1))))
+                val = float(m.group(1))
+                cap_pf = int(round(val * 1_000))
+            else:
+                m = PF_RE.search(t)
+                if m:
+                    cap_pf = int(round(float(m.group(1))))
 
     tol_ms: int | None = None
     m = PCT_RE.search(t)
@@ -396,6 +413,15 @@ def main() -> None:
             cap_pf, tol_ms, v_rat = (None, None, None)
             if kind in ("electrolytic", "ceramic", "film_cap", "capacitor"):
                 cap_pf, tol_ms, v_rat = parse_cap_fields(desc)
+                # If the text between ref pairs is truncated oddly, µF/V may only appear on the full line (single BOM row).
+                if (cap_pf is None or v_rat is None) and len(pairs) == 1:
+                    cap2, tol2, v2 = parse_cap_fields(line)
+                    if cap_pf is None and cap2 is not None:
+                        cap_pf = cap2
+                    if tol_ms is None and tol2 is not None:
+                        tol_ms = tol2
+                    if v_rat is None and v2 is not None:
+                        v_rat = v2
 
             rows.append((current_board, ref, kind, nominal, part_no, cap_pf, tol_ms, v_rat))
 

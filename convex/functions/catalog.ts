@@ -13,6 +13,11 @@ import {
   microOhmsFromStoredValue,
   picofaradsFromStoredValue,
 } from '../lib/componentMeasureIndicator'
+import {
+  explainMissingEsrReference,
+  parseNominalDisplayForEsr,
+  resolveEsrLimitsForPart,
+} from '../lib/esr70Lookup'
 import { parseSupplierRefs, supplierRefsSchema } from '../lib/supplierRefs'
 import { publicMutation, publicQuery } from '../lib/crpc'
 import type { Id } from './_generated/dataModel'
@@ -480,6 +485,14 @@ export const evaluateMeasurement = publicQuery
     z.object({
       status: z.enum(['ok', 'replace_recommended', 'uncertain']),
       reasons: z.array(z.string()),
+      esr: z
+        .object({
+          effectiveLimitMicroohms: z.number().nullable(),
+          chartMaxMicroohms: z.number().nullable(),
+          catalogMaxMicroohms: z.number().nullable(),
+          referenceLine: z.string().nullable(),
+        })
+        .optional(),
     }),
   )
   .query(async ({ ctx, input }) => {
@@ -512,17 +525,35 @@ export const evaluateMeasurement = publicQuery
       })
     }
     if (input.value.type === 'esr') {
-      const limit = comp.esrLimitMicroohms
-      if (limit == null) {
+      const resolved = resolveEsrLimitsForPart({
+        capacitancePicofarads: comp.capacitancePicofarads,
+        voltageRating: comp.voltageRating,
+        esrLimitMicroohms: comp.esrLimitMicroohms,
+        nominalDisplay: comp.nominalDisplay,
+      })
+      const esrMeta = {
+        effectiveLimitMicroohms: resolved.effectiveLimitMicroohms,
+        chartMaxMicroohms: resolved.chartMaxMicroohms,
+        catalogMaxMicroohms: resolved.catalogMaxMicroohms,
+        referenceLine: resolved.referenceLine,
+      }
+      if (resolved.effectiveLimitMicroohms == null) {
         return {
           status: 'uncertain' as const,
-          reasons: ['No ESR limit on file for this part.'],
+          reasons: [explainMissingEsrReference({
+            capacitancePicofarads: comp.capacitancePicofarads,
+            voltageRating: comp.voltageRating,
+            esrLimitMicroohms: comp.esrLimitMicroohms,
+            nominalDisplay: comp.nominalDisplay,
+          })],
+          esr: esrMeta,
         }
       }
-      return evaluateEsr({
-        limitMicroohms: limit,
+      const evaluated = evaluateEsr({
+        limitMicroohms: resolved.effectiveLimitMicroohms,
         measuredMicroohms: input.value.microOhms,
       })
+      return { ...evaluated, esr: esrMeta }
     }
     return {
       status: 'uncertain' as const,
@@ -532,14 +563,41 @@ export const evaluateMeasurement = publicQuery
 
 const D24_COMPONENT_SOURCE = 'Sony OM §9 pp.118–159 (generated)'
 
+/** Section-9 seed kinds that carry µF / V in the description line (see `extract_d24_section9_components.py`). */
+const D24_SEED_CAPACITOR_KINDS = new Set([
+  'electrolytic',
+  'ceramic',
+  'film_cap',
+  'capacitor',
+])
+
+/**
+ * Maps a manual BOM row to Convex `parts` columns. Fills missing `capacitancePicofarads` / `voltageRating`
+ * from `nominalDisplay` so shared Sony part numbers always get structured fields after sync (not only ESR heuristics).
+ */
 function partFieldsFromSeed(row: D24ComponentSeedRow) {
+  let capacitancePicofarads: number | null | undefined = row.capacitancePicofarads
+  let voltageRating: string | null | undefined = row.voltageRating
+
+  if (D24_SEED_CAPACITOR_KINDS.has(row.kind)) {
+    const parsed = parseNominalDisplayForEsr(row.nominalDisplay)
+    if (capacitancePicofarads == null || capacitancePicofarads <= 0) {
+      capacitancePicofarads = parsed.capacitancePicofarads ?? capacitancePicofarads
+    }
+    if (voltageRating == null || String(voltageRating).trim() === '') {
+      voltageRating = parsed.voltageRating ?? voltageRating
+    }
+  }
+
   return {
     kind: row.kind,
     nominalDisplay: row.nominalDisplay,
     partNumber: row.partNumber,
-    capacitancePicofarads: row.capacitancePicofarads,
-    tolerancePercentMillis: row.tolerancePercentMillis,
-    voltageRating: row.voltageRating,
+    capacitancePicofarads:
+      capacitancePicofarads != null && capacitancePicofarads > 0 ? capacitancePicofarads : null,
+    tolerancePercentMillis: row.tolerancePercentMillis ?? null,
+    voltageRating:
+      voltageRating != null && String(voltageRating).trim() !== '' ? String(voltageRating).trim() : null,
     source: D24_COMPONENT_SOURCE,
   }
 }
@@ -912,6 +970,7 @@ export const syncD24Catalog = publicMutation
 const measurementIndicatorSchema = z.object({
   kind: z.enum(['ok', 'warn', 'replace']),
   title: z.string(),
+  referenceLine: z.string().optional(),
 })
 
 const measurementRowSchema = z.object({
@@ -1017,7 +1076,9 @@ export const myLatestMeasurementByComponent = publicQuery
       let lastCap: { measurementId: string; value: unknown; createdAt: string } | null = null
       let lastEsr: { measurementId: string; value: unknown; createdAt: string } | null = null
       for (const r of rows) {
-        const kind = String(r.measurementKind ?? '').toLowerCase()
+        const kind = String(r.measurementKind ?? '')
+          .toLowerCase()
+          .trim()
         if (lastCap === null && kind === 'capacitance') {
           lastCap = {
             measurementId: String(r._id),
@@ -1048,7 +1109,13 @@ export const myLatestMeasurementByComponent = publicQuery
       const esrU = lastEsr != null ? microOhmsFromStoredValue(lastEsr.value) : null
       const esrIndicator =
         lastEsr != null && part != null && esrU != null
-          ? esrIndicatorMeta(part.esrLimitMicroohms, esrU)
+          ? esrIndicatorMeta({
+              esrLimitMicroohms: part.esrLimitMicroohms,
+              capacitancePicofarads: part.capacitancePicofarads,
+              voltageRating: part.voltageRating,
+              nominalDisplay: part.nominalDisplay,
+              measuredMicroohms: esrU,
+            })
           : null
 
       out[pid] = {

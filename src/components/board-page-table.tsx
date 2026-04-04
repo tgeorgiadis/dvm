@@ -14,7 +14,36 @@ import {
   digiKeyProductSearchUrl,
   downloadTextFile,
 } from '@/lib/digikeyBomCsv'
+import {
+  esrIndicatorMeta,
+  microOhmsFromStoredValue,
+} from '../../convex/lib/componentMeasureIndicator'
+import { formatMicroohmsAsOhm } from '@/lib/formatEsr'
 import { indicatorDotClass, type MeasureIndicatorKind } from '@/lib/measureIndicatorDot'
+
+/** Subset of list row fields used to recompute ESR dot when the server omitted `indicator`. */
+type CatalogEsrFields = {
+  esrLimitMicroohms: number | null
+  capacitancePicofarads: number | null
+  voltageRating: string | null
+  nominalDisplay: string | null
+}
+
+/** Catalog `capacitancePicofarads` (pF) from Convex — same convention as seed / manual BOM. */
+function formatCatalogCapacitancePicofarads(picofarads: number | null | undefined): string {
+  if (picofarads == null || !Number.isFinite(picofarads) || picofarads <= 0) return '—'
+  if (picofarads >= 1_000_000) {
+    const uf = picofarads / 1_000_000
+    const s = Number.isInteger(uf) ? String(uf) : uf.toFixed(2).replace(/\.?0+$/, '')
+    return `${s} µF`
+  }
+  if (picofarads >= 1_000) {
+    const nf = picofarads / 1_000
+    const s = Number.isInteger(nf) ? String(nf) : nf.toFixed(2).replace(/\.?0+$/, '')
+    return `${s} nF`
+  }
+  return `${Math.round(picofarads)} pF`
+}
 
 /** Sticky thead inside the table scroll panel only (`overflow-auto` ancestor — viewport sticky breaks with `overflow-x-auto`). */
 const theadStickyCell =
@@ -28,7 +57,7 @@ type LastMeas = {
   value: unknown
 }
 
-type MeasurementIndicator = { kind: MeasureIndicatorKind; title: string }
+type MeasurementIndicator = { kind: MeasureIndicatorKind; title: string; referenceLine?: string }
 
 /** Latest row from `myLatestMeasurementByComponent` (includes per-kind last values). */
 type PlacementLatest = LastMeas & {
@@ -57,7 +86,7 @@ function formatStoredEsr(value: unknown): string | null {
   if (!value || typeof value !== 'object' || value === null || !('microOhms' in value)) return null
   const u = Number((value as { microOhms: number }).microOhms)
   if (Number.isNaN(u)) return null
-  return `${(u / 1000).toFixed(2)} mΩ`
+  return formatMicroohmsAsOhm(u)
 }
 
 function MeasurementDeleteButton({ measurementId }: { measurementId: string }) {
@@ -122,25 +151,53 @@ function LastMeasuredEsrDisplay({
   storedValue,
   indicator,
   measurementId,
+  catalogPart,
 }: {
   storedValue: unknown
   indicator: MeasurementIndicator | null | undefined
   measurementId?: string | null
+  /** When the query omits `indicator`, recompute from the same catalog row as the table (C/V/nominal). */
+  catalogPart?: CatalogEsrFields | null
 }) {
   const text = formatStoredEsr(storedValue) ?? '—'
+  const effectiveIndicator =
+    indicator ??
+    (catalogPart != null
+      ? (() => {
+          const u = microOhmsFromStoredValue(storedValue)
+          if (u == null) return null
+          return esrIndicatorMeta({
+            esrLimitMicroohms: catalogPart.esrLimitMicroohms,
+            capacitancePicofarads: catalogPart.capacitancePicofarads,
+            voltageRating: catalogPart.voltageRating,
+            nominalDisplay: catalogPart.nominalDisplay,
+            measuredMicroohms: u,
+          })
+        })()
+      : null)
   return (
-    <>
-      <span className="tabular-nums">{text}</span>
-      {indicator ? (
-        <span
-          className={`inline-block size-2.5 shrink-0 rounded-full ${indicatorDotClass(indicator.kind)}`}
-          title={indicator.title}
-          role="img"
-          aria-label={indicator.title}
-        />
-      ) : null}
-      {measurementId ? <MeasurementDeleteButton measurementId={measurementId} /> : null}
-    </>
+    <span className="flex flex-col gap-0.5">
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <span className="tabular-nums">{text}</span>
+        {effectiveIndicator ? (
+          <span
+            className={`inline-block size-2.5 shrink-0 rounded-full ${indicatorDotClass(effectiveIndicator.kind)}`}
+            title={
+              effectiveIndicator.referenceLine
+                ? `${effectiveIndicator.title}\n${effectiveIndicator.referenceLine}`
+                : effectiveIndicator.title
+            }
+            role="img"
+            aria-label={
+              effectiveIndicator.referenceLine
+                ? `${effectiveIndicator.title} ${effectiveIndicator.referenceLine}`
+                : effectiveIndicator.title
+            }
+          />
+        ) : null}
+        {measurementId ? <MeasurementDeleteButton measurementId={measurementId} /> : null}
+      </span>
+    </span>
   )
 }
 
@@ -152,7 +209,7 @@ function formatLastMeasurement(last: LastMeas) {
   }
   if (last.measurementKind === 'esr' && v && typeof v === 'object' && v !== null && 'microOhms' in v) {
     const u = Number((v as { microOhms: number }).microOhms)
-    if (!Number.isNaN(u)) return `${(u / 1000).toFixed(2)} mΩ (ESR)`
+    if (!Number.isNaN(u)) return `${formatMicroohmsAsOhm(u)} (ESR)`
   }
   return last.measurementKind
 }
@@ -172,7 +229,9 @@ function resolveLastCapEsr(last: PlacementLatest): {
     indicator: MeasurementIndicator | null
   } | null
 } {
-  const kind = String(last.measurementKind ?? '').toLowerCase()
+  const kind = String(last.measurementKind ?? '')
+    .toLowerCase()
+    .trim()
   const cap =
     last.lastCapacitance ??
     (kind === 'capacitance'
@@ -375,7 +434,7 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
             role="region"
             aria-label="Components table"
           >
-          <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
+          <table className="w-full min-w-[56rem] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[var(--line)]">
                 <th className={`${theadStickyCell} w-px whitespace-nowrap px-2 py-2 font-semibold`} scope="col">
@@ -441,6 +500,12 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                 </th>
                 <th className={`${theadStickyCell} px-3 py-2 font-semibold`} scope="col">
                   Nominal
+                </th>
+                <th className={`${theadStickyCell} px-3 py-2 font-semibold`} scope="col" title="Structured capacitance from catalog">
+                  Cap
+                </th>
+                <th className={`${theadStickyCell} px-3 py-2 font-semibold`} scope="col" title="Rated voltage from catalog">
+                  V
                 </th>
                 <th className={`${theadStickyCell} px-3 py-2 font-semibold`} scope="col">
                   Tol ±
@@ -542,6 +607,12 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                       </td>
                       <td className="px-3 py-2">{formatKindLabel(c.kind)}</td>
                       <td className="px-3 py-2">{c.nominalDisplay ?? '—'}</td>
+                      <td className="px-3 py-2 font-mono text-xs tabular-nums text-[var(--sea-ink)]">
+                        {formatCatalogCapacitancePicofarads(c.capacitancePicofarads)}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-xs text-[var(--sea-ink)]">
+                        {c.voltageRating?.trim() ? c.voltageRating : '—'}
+                      </td>
                       <td className="px-3 py-2">
                         {c.tolerancePercentMillis != null
                           ? `${(c.tolerancePercentMillis / 100).toFixed(2)}%`
@@ -601,6 +672,12 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                                 esrLimitMicroohms={c.esrLimitMicroohms}
                                 sessionId={sessionId}
                                 variant="inline"
+                                catalogPart={{
+                                  esrLimitMicroohms: c.esrLimitMicroohms,
+                                  capacitancePicofarads: c.capacitancePicofarads,
+                                  voltageRating: c.voltageRating,
+                                  nominalDisplay: c.nominalDisplay,
+                                }}
                               />
                               {capEsr.esr ? (
                                 <p
@@ -608,11 +685,17 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                                   title={`Last Measurement · ${new Date(capEsr.esr.createdAt).toLocaleString()}`}
                                 >
                                   Last Measurement:{' '}
-                                  <span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-[var(--sea-ink)]">
+                                  <span className="font-medium text-[var(--sea-ink)]">
                                     <LastMeasuredEsrDisplay
                                       storedValue={capEsr.esr.value}
                                       indicator={capEsr.esr.indicator}
                                       measurementId={capEsr.esr.measurementId}
+                                      catalogPart={{
+                                        esrLimitMicroohms: c.esrLimitMicroohms,
+                                        capacitancePicofarads: c.capacitancePicofarads,
+                                        voltageRating: c.voltageRating,
+                                        nominalDisplay: c.nominalDisplay,
+                                      }}
                                     />
                                   </span>
                                 </p>
@@ -620,13 +703,19 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                             </>
                           ) : capEsr.esr ? (
                             <p
-                              className="flex max-w-[11rem] items-center gap-2 text-sm tabular-nums text-[var(--sea-ink)]"
+                              className="max-w-[14rem] text-sm text-[var(--sea-ink)]"
                               title={`Last Measurement · ${new Date(capEsr.esr.createdAt).toLocaleString()}`}
                             >
                               <LastMeasuredEsrDisplay
                                 storedValue={capEsr.esr.value}
                                 indicator={capEsr.esr.indicator}
                                 measurementId={capEsr.esr.measurementId}
+                                catalogPart={{
+                                  esrLimitMicroohms: c.esrLimitMicroohms,
+                                  capacitancePicofarads: c.capacitancePicofarads,
+                                  voltageRating: c.voltageRating,
+                                  nominalDisplay: c.nominalDisplay,
+                                }}
                               />
                             </p>
                           ) : (
@@ -639,7 +728,7 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                     </tr>
                     {open ? (
                       <tr className="border-b border-[var(--line)] last:border-0">
-                        <td colSpan={9} className="bg-[var(--chip-bg)]/25 px-0 py-0">
+                        <td colSpan={11} className="bg-[var(--chip-bg)]/25 px-0 py-0">
                           <div className="border-t border-[var(--line)] px-4 py-5">
                             <div className="grid gap-8 md:grid-cols-2 md:items-start">
                               <div>
@@ -660,6 +749,12 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                                     <dd className="font-medium text-[var(--sea-ink)]">{c.nominalDisplay ?? '—'}</dd>
                                   </div>
                                   <div>
+                                    <dt className="text-[var(--sea-ink-soft)]">Capacitance (catalog)</dt>
+                                    <dd className="font-mono font-medium tabular-nums text-[var(--sea-ink)]">
+                                      {formatCatalogCapacitancePicofarads(c.capacitancePicofarads)}
+                                    </dd>
+                                  </div>
+                                  <div>
                                     <dt className="text-[var(--sea-ink-soft)]">Tolerance</dt>
                                     <dd className="font-medium text-[var(--sea-ink)]">
                                       {c.tolerancePercentMillis != null
@@ -669,12 +764,12 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                                   </div>
                                   <div>
                                     <dt className="text-[var(--sea-ink-soft)]">Voltage</dt>
-                                    <dd className="font-medium text-[var(--sea-ink)]">{c.voltageRating ?? '—'}</dd>
+                                    <dd className="font-mono font-medium text-[var(--sea-ink)]">{c.voltageRating ?? '—'}</dd>
                                   </div>
                                   <div>
                                     <dt className="text-[var(--sea-ink-soft)]">ESR limit</dt>
                                     <dd className="font-medium text-[var(--sea-ink)]">
-                                      {c.esrLimitMicroohms != null ? `${c.esrLimitMicroohms} µΩ` : '—'}
+                                      {c.esrLimitMicroohms != null ? formatMicroohmsAsOhm(c.esrLimitMicroohms) : '—'}
                                     </dd>
                                   </div>
                                   <div className="sm:col-span-2">
@@ -753,6 +848,12 @@ export function BoardPageTable({ boardId, breadcrumb, componentSearch, userMonit
                                     placementId={c.id}
                                     esrLimitMicroohms={c.esrLimitMicroohms}
                                     sessionId={sessionId}
+                                    catalogPart={{
+                                      esrLimitMicroohms: c.esrLimitMicroohms,
+                                      capacitancePicofarads: c.capacitancePicofarads,
+                                      voltageRating: c.voltageRating,
+                                      nominalDisplay: c.nominalDisplay,
+                                    }}
                                   />
                                 ) : null}
                               </div>

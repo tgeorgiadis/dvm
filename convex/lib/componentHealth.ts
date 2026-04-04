@@ -34,6 +34,13 @@ export function evaluateCapacitance(args: {
   return { status: 'ok', reasons }
 }
 
+function formatOhmFromMicroohms(u: number): string {
+  const o = u / 1_000_000
+  if (!Number.isFinite(o)) return '—'
+  const s = o >= 10 ? o.toFixed(2) : o >= 1 ? o.toFixed(3) : o.toFixed(4)
+  return `${parseFloat(s)} Ω`
+}
+
 export function evaluateEsr(args: {
   limitMicroohms: number
   measuredMicroohms: number
@@ -43,9 +50,14 @@ export function evaluateEsr(args: {
     return { status: 'uncertain', reasons: ['No ESR limit configured for this part.'] }
   }
   if (args.measuredMicroohms > args.limitMicroohms) {
-    reasons.push('ESR exceeds configured limit.')
+    const ratio = args.measuredMicroohms / args.limitMicroohms
+    reasons.push(
+      `Measured ${formatOhmFromMicroohms(args.measuredMicroohms)} is above the reference max ${formatOhmFromMicroohms(args.limitMicroohms)} (~${ratio.toFixed(1)}× higher). For electrolytics, ESR well above this family reference usually means a worn or bad part (lower ESR is better).`,
+    )
     return { status: 'replace_recommended', reasons }
   }
-  reasons.push('ESR at or below limit (heuristic).')
+  reasons.push(
+    `Measured ${formatOhmFromMicroohms(args.measuredMicroohms)} is at or below the reference max ${formatOhmFromMicroohms(args.limitMicroohms)} (lower is better).`,
+  )
   return { status: 'ok', reasons }
 }
