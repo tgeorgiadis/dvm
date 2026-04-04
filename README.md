@@ -1,193 +1,110 @@
-Welcome to your new TanStack Start app! 
+# DVM — Debug Video Monitor
 
-# Getting Started
+Web app for working with **Sony BVM**-style service documentation: browse **board placements** and parts, log **capacitance (µF)** and **ESR** measurements against your gear, and view **PCB / assembly diagrams** with ref-des highlights.
 
-To run this application:
+---
+
+## Features
+
+- **Catalog** — Monitors, boards, and per-board component rows (ref des, Sony part numbers, nominal values, tolerance, DigiKey links where matched).
+- **Measurements** — Signed-in users save readings per placement; optional **measurement sessions** (“My monitors” flow). **Soft-delete** removes a mistaken row without losing audit data.
+- **Health hints** — Server-side heuristics for capacitance vs nominal/tolerance and ESR vs catalog limits (green / amber / red).
+- **Board diagrams** — PA-board PNGs from the manual, sheet tabs, pan/zoom, and table actions to highlight a ref on the drawing.
+- **DigiKey BOM export** — CSV from the current board’s order list.
+
+---
+
+## Tech stack
+
+| Area | Technology |
+|------|------------|
+| **UI** | [React 19](https://react.dev/), [TanStack Router](https://tanstack.com/router) (file routes), [TanStack Start](https://tanstack.com/start), [Vite 7](https://vitejs.dev/) |
+| **Data / API** | [Convex](https://convex.dev/) backend, [better-convex](https://github.com/get-convex/better-convex) (CRPC, ORM-style schema) |
+| **Auth** | [Better Auth](https://www.better-auth.com/) via [`@convex-dev/better-auth`](https://convex.dev/components/better-auth) |
+| **Client data** | [TanStack Query](https://tanstack.com/query) + generated Convex query/mutation clients |
+| **Validation** | [Zod](https://zod.dev/) |
+| **Styling** | [Tailwind CSS v4](https://tailwindcss.com/) (`@tailwindcss/vite`) |
+| **Icons** | [Lucide React](https://lucide.dev/) |
+| **Tests** | [Vitest](https://vitest.dev/) |
+
+---
+
+## Prerequisites
+
+- [Bun](https://bun.sh/) or Node 20+ (project uses Bun in examples; `npm`/`pnpm` work if you adjust commands).
+- A [Convex](https://dashboard.convex.dev/) project (CLI logs in and links the deployment).
+
+---
+
+## Setup
 
 ```bash
 bun install
-bun --bun run dev
 ```
 
-# Building For Production
+Create a **`.env`** (or Convex-linked env) with whatever your Convex + Better Auth integration expects — see Convex dashboard and `convex/functions/auth.config.ts` / `src/lib/convex/` for OAuth URLs and secrets. **Do not commit secrets** (`.env` is gitignored).
 
-To build this application for production:
+Generate server bindings after schema or API changes:
 
 ```bash
-bun --bun run build
+bun run codegen
 ```
 
-## Testing
-
-This project uses [Vitest](https://vitest.dev/) for testing. You can run the tests with:
+Run the Convex dev deployment (database + functions):
 
 ```bash
-bun --bun run test
+bun run convex:dev
 ```
 
-## Styling
+In another terminal, run the web app:
 
-This project uses [Tailwind CSS](https://tailwindcss.com/) for styling.
-
-### Removing Tailwind CSS
-
-If you prefer not to use Tailwind CSS:
-
-1. Remove the demo pages in `src/routes/demo/`
-2. Replace the Tailwind import in `src/styles.css` with your own styles
-3. Remove `tailwindcss()` from the plugins array in `vite.config.ts`
-4. Uninstall the packages: `bun install @tailwindcss/vite tailwindcss -D`
-
-
-
-## Routing
-
-This project uses [TanStack Router](https://tanstack.com/router) with file-based routing. Routes are managed as files in `src/routes`.
-
-### Adding A Route
-
-To add a new route to your application just add a new file in the `./src/routes` directory.
-
-TanStack will automatically generate the content of the route file for you.
-
-Now that you have two routes you can use a `Link` component to navigate between them.
-
-### Adding Links
-
-To use SPA (Single Page Application) navigation you will need to import the `Link` component from `@tanstack/react-router`.
-
-```tsx
-import { Link } from "@tanstack/react-router";
+```bash
+bun run dev
 ```
 
-Then anywhere in your JSX you can use it like so:
+App default URL: **http://localhost:3000**.
 
-```tsx
-<Link to="/about">About</Link>
-```
+---
 
-This will create a link that will navigate to the `/about` route.
+## Scripts
 
-More information on the `Link` component can be found in the [Link documentation](https://tanstack.com/router/v1/docs/framework/react/api/router/linkComponent).
+| Script | Purpose |
+|--------|---------|
+| `bun run dev` | Vite dev server (port 3000) |
+| `bun run build` / `bun run preview` | Production build / preview |
+| `bun run test` | Vitest |
+| `bun run convex:dev` | Convex dev sync |
+| `bun run codegen` | better-convex codegen + server import patch |
+| `bun run extract-d24-components` | Python: extract §9 components from manual PDF (needs `.venv-pdf`) |
+| `bun run extract-pa-diagram-hotspots` | Python: regenerate PA board diagram hotspot data |
+| `bun run extract-pdf-page-image` | Python: helper to rasterize a PDF page |
 
-### Using A Layout
+---
 
-In the File Based Routing setup the layout is located in `src/routes/__root.tsx`. Anything you add to the root route will appear in all the routes. The route content will appear in the JSX where you render `{children}` in the `shellComponent`.
+## Repository layout (high level)
 
-Here is an example layout that includes a header:
+| Path | Contents |
+|------|----------|
+| `src/routes/` | File-based routes (boards, monitors, components, auth) |
+| `src/components/` | UI: board table, diagram panel, placement logs, layout |
+| `convex/functions/` | Queries/mutations: catalog, measurements, auth wiring |
+| `convex/lib/` | Shared server helpers (health, DigiKey, supplier refs) |
+| `public/diagrams/` | Static board diagram assets |
+| `manuals/` | Reference PDF (large; consider Git LFS if the repo grows) |
+| `scripts/` | Python tooling for PDFs and codegen helpers |
 
-```tsx
-import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
+---
 
-export const Route = createRootRoute({
-  head: () => ({
-    meta: [
-      { charSet: 'utf-8' },
-      { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-      { title: 'My App' },
-    ],
-  }),
-  shellComponent: ({ children }) => (
-    <html lang="en">
-      <head>
-        <HeadContent />
-      </head>
-      <body>
-        <header>
-          <nav>
-            <Link to="/">Home</Link>
-            <Link to="/about">About</Link>
-          </nav>
-        </header>
-        {children}
-        <Scripts />
-      </body>
-    </html>
-  ),
-})
-```
+## Documentation links
 
-More information on layouts can be found in the [Layouts documentation](https://tanstack.com/router/latest/docs/framework/react/guide/routing-concepts#layouts).
+- [Convex Docs](https://docs.convex.dev/)
+- [TanStack Start](https://tanstack.com/start)
+- [TanStack Router](https://tanstack.com/router)
+- [Better Auth](https://www.better-auth.com/docs)
+- [Tailwind CSS v4](https://tailwindcss.com/docs)
 
-## Server Functions
+---
 
-TanStack Start provides server functions that allow you to write server-side code that seamlessly integrates with your client components.
+## License
 
-```tsx
-import { createServerFn } from '@tanstack/react-start'
-
-const getServerTime = createServerFn({
-  method: 'GET',
-}).handler(async () => {
-  return new Date().toISOString()
-})
-
-// Use in a component
-function MyComponent() {
-  const [time, setTime] = useState('')
-  
-  useEffect(() => {
-    getServerTime().then(setTime)
-  }, [])
-  
-  return <div>Server time: {time}</div>
-}
-```
-
-## API Routes
-
-You can create API routes by using the `server` property in your route definitions:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-import { json } from '@tanstack/react-start'
-
-export const Route = createFileRoute('/api/hello')({
-  server: {
-    handlers: {
-      GET: () => json({ message: 'Hello, World!' }),
-    },
-  },
-})
-```
-
-## Data Fetching
-
-There are multiple ways to fetch data in your application. You can use TanStack Query to fetch data from a server. But you can also use the `loader` functionality built into TanStack Router to load the data for a route before it's rendered.
-
-For example:
-
-```tsx
-import { createFileRoute } from '@tanstack/react-router'
-
-export const Route = createFileRoute('/people')({
-  loader: async () => {
-    const response = await fetch('https://swapi.dev/api/people')
-    return response.json()
-  },
-  component: PeopleComponent,
-})
-
-function PeopleComponent() {
-  const data = Route.useLoaderData()
-  return (
-    <ul>
-      {data.results.map((person) => (
-        <li key={person.name}>{person.name}</li>
-      ))}
-    </ul>
-  )
-}
-```
-
-Loaders simplify your data fetching logic dramatically. Check out more information in the [Loader documentation](https://tanstack.com/router/latest/docs/framework/react/guide/data-loading#loader-parameters).
-
-# Demo files
-
-Files prefixed with `demo` can be safely deleted. They are there to provide a starting point for you to play around with the features you've installed.
-
-# Learn More
-
-You can learn more about all of the offerings from TanStack in the [TanStack documentation](https://tanstack.com).
-
-For TanStack Start specific documentation, visit [TanStack Start](https://tanstack.com/start).
+No `LICENSE` file is included yet; add one when you publish or redistribute the project.
